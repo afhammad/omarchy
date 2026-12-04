@@ -1048,7 +1048,11 @@ Item {
     selectedIndex = 0
     cursorActive = true
     root.disarmPointer()
-    root.evaluateGuards()
+    // The guard batch forks a few hundred processes. Started here, it would
+    // compete with mapping the menu for the CPU, so it waits until the menu
+    // shows. The rows open on the last answers either way.
+    if (panel.contentRevealed) root.evaluateGuards()
+    else root.guardsDueOnReveal = true
     opened = true
     rebuildDisplay()
     invalidateVolatileProvider(activeMenu)
@@ -1404,6 +1408,19 @@ Item {
   property var checkedResults: ({})    // id → true|false (show ✓)
   property var disabledResults: ({})   // id → true|false (dim, skip cursor)
   property bool guardsPending: false
+  // An open whose guard batch waits for the menu to show. Only a showing menu
+  // displays the answers, so a menu that never showed leaves the batch due
+  // for the next one that does.
+  property bool guardsDueOnReveal: false
+
+  Connections {
+    target: panel
+    function onContentRevealedChanged() {
+      if (!panel.contentRevealed || !root.guardsDueOnReveal) return
+      root.guardsDueOnReveal = false
+      root.evaluateGuards()
+    }
+  }
 
   function evaluateGuards() {
     // Process ignores a command change while it is running, and `collected`
@@ -1426,7 +1443,11 @@ Item {
       return
     }
     guardProc.collected = ""
-    guardProc.command = ["bash", "-lc", script]
+    // Not a login shell: the shell already runs with the session's PATH and
+    // OMARCHY_PATH, and a login shell would re-read /etc/profile.d and
+    // ~/.bash_profile on every open, and could point OMARCHY_PATH at another
+    // checkout than the one this menu runs from.
+    guardProc.command = ["bash", "-c", script]
     guardProc.running = true
   }
 
