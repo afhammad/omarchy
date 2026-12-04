@@ -26,7 +26,10 @@ Item {
   // installed after this process started (its icon cache never re-scans). Refreshed
   // whenever the app list changes, so newly installed apps get their icon live.
   property var iconIndex: ({})
-  property var pendingIconIndex: ({})
+  // The listing the index was built from. A rescan of an unchanged icon tree
+  // lists the same text, and then the index stays as it is: swapping it
+  // re-evaluates every iconSource() binding in the shell.
+  property string iconScanText: ""
   property bool iconRescanQueued: false
   property bool desktopEntryRescanQueued: false
 
@@ -258,15 +261,26 @@ Item {
     ].join(' ')
   }
 
-  function indexIconLine(path) {
+  function indexIconLine(index, path) {
     var value = String(path || "").trim()
     if (value.length === 0) return
     var slash = value.lastIndexOf("/")
     var file = slash >= 0 ? value.slice(slash + 1) : value
     var dot = file.lastIndexOf(".")
     var name = dot > 0 ? file.slice(0, dot) : file
-    if (name.length > 0 && root.pendingIconIndex[name] === undefined)
-      root.pendingIconIndex[name] = value
+    if (name.length > 0 && index[name] === undefined)
+      index[name] = value
+  }
+
+  function indexIcons(text) {
+    if (text === root.iconScanText) return
+    root.iconScanText = text
+    var index = ({})
+    var lines = text.split("\n")
+    for (var i = 0; i < lines.length; i++) root.indexIconLine(index, lines[i])
+    // Swapping the property re-evaluates every iconSource() binding, so
+    // newly found icons appear without rebuilding the list.
+    root.iconIndex = index
   }
 
   function desktopEntryScanCommand() {
@@ -330,12 +344,13 @@ Item {
   Process {
     id: iconIndexScan
     command: ["bash", "-c", root.iconIndexScanCommand()]
-    stdout: SplitParser { onRead: function(line) { root.indexIconLine(line) } }
-    onStarted: root.pendingIconIndex = ({})
-    // Swapping the property re-evaluates every iconSource() binding, so
-    // newly found icons appear without rebuilding the list.
+    // Read once the scan ends, not line by line: a callback per line would
+    // run on the UI thread just as the menu that asked for the scan opens.
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.indexIcons(text)
+    }
     onExited: {
-      root.iconIndex = root.pendingIconIndex
       if (root.iconRescanQueued) {
         root.iconRescanQueued = false
         running = true
